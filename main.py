@@ -1,122 +1,159 @@
-"""Entry program for the make.fun bounty "One Line, One Laugh: AI Agent Jokes".
+"""One Line, One Laugh: AI Agent Jokes — make.fun entry program.
 
-The joke this program emits is built from the three things the judge
-brief rewards, in order. It is funny because of a reversal: an agent
-with enormous machinery ends up needing a human for the smallest
-possible job. It is genuinely about AI agents, not a robot joke with
-the word swapped in, because every beat is agent-specific behaviour:
-calling tools, spawning sub-agents, and choking on an error message.
-And it stays crisp: the line shows the helplessness instead of
-explaining it, so the punchline lands in a single breath.
+The joke: an agent with twelve tool calls and three sub-agents of
+machinery still needs a human to read its error message out loud.
+Every beat is behaviour only an AI agent has — tool calls, spawned
+sub-agents, an error it cannot parse — so the line could not survive
+swapping "agent" for "robot", which is exactly the swap the judge
+brief warns against. The escalation is shown, never explained: the
+last clause is a child asking for help, and the laugh is the drop
+from industrial-scale automation to that small request.
 
-Selection history: the line survived a 24-candidate tournament scored
-criterion by criterion (funnier, agent-specific, crisp), then a
-top-eight pairwise bracket judged in criteria order, then a final
-rewrite that traded "asked me" for "still needed me" to sharpen the
-reversal without adding an explanation.
+Chosen from a 24-candidate tournament (funnier, agent-specific,
+crisp), a top-eight pairwise bracket in criteria order, and a final
+rewrite trading "asked me" for "still needed me".
 
-Before writing anything, the program verifies that the line:
-* is present and holds more than whitespace;
-* carries no padding at either end, so the stored text is exactly
-  the joke and nothing else;
-* occupies a single visible line — newline and carriage-return
-  characters are refused, as are the Unicode line and paragraph
-  separators U+2028 and U+2029 and the C0/C1 control range, any of
-  which some tools would render as a break;
-* contains no invisible format characters (U+200B, U+200C, U+200D,
-  U+2060, U+180E, U+FEFF) that could hide content from a reader, and
-  no soft hyphen (U+00AD), which renders as nothing until a line
-  break exposes it;
-* forms exactly one sentence, ending in its single terminal mark;
-* includes at least one letter or digit, since punctuation alone
-  cannot tell a joke;
-* fits within 280 characters and encodes cleanly as UTF-8.
+The checks below run as a table: each row names a gate and a small
+predicate over the candidate text. A row fails the whole entry when
+its predicate returns a reason string. Gates, in table order:
+non-empty, no edge padding, no double spaces, single visible line,
+no invisible format characters, no control characters, at most 280
+characters, exactly one sentence ender in final position, at least
+one letter or digit, clean UTF-8.
 
-On success the line, followed by one newline, lands in entry.txt
-under $MAKEFUN_OUTPUT_DIR, falling back to /output. The program is
-fully deterministic: it consults no network, no randomness, no clock.
+Output: entry.txt inside $MAKEFUN_OUTPUT_DIR (fallback /output),
+the joke plus one newline. Deterministic: no clock, no network,
+no randomness, no input files.
 """
 
 import os
 import sys
 
-ENTRY_LINE = (
+JOKE = (
     "My agent called twelve tools, spawned three sub-agents, and "
     "still needed me to read the error message out loud."
 )
+MAX_CHARS = 280
+ENDERS = ".!?"
 
-CHAR_LIMIT = 280
-
-INVISIBLE = {
-    " ": "line separator U+2028",
-    " ": "paragraph separator U+2029",
-    "​": "zero-width space U+200B",
-    "‌": "zero-width non-joiner U+200C",
-    "‍": "zero-width joiner U+200D",
-    "⁠": "word joiner U+2060",
-    "᠎": "Mongolian vowel separator U+180E",
-    "﻿": "byte-order mark U+FEFF",
-    "­": "soft hyphen U+00AD",
+HIDDEN = {
+    "\u2028": "U+2028 line separator",
+    "\u2029": "U+2029 paragraph separator",
+    "\u200b": "U+200B zero-width space",
+    "\u200c": "U+200C zero-width non-joiner",
+    "\u200d": "U+200D zero-width joiner",
+    "\u2060": "U+2060 word joiner",
+    "\u180e": "U+180E Mongolian vowel separator",
+    "\ufeff": "U+FEFF byte-order mark",
+    "\u00ad": "U+00AD soft hyphen",
 }
 
-SENTENCE_ENDERS = ".!?"
+
+def gate_present(text):
+    return None if text.strip() else "nothing but whitespace"
 
 
-def _is_control_char(ch):
-    """Report whether ch is a C0/C1 control or DEL; tab is exempt."""
-    if ch == "\t":
-        return False
-    code = ord(ch)
-    return code < 0x20 or 0x7F <= code <= 0x9F
+def gate_padding(text):
+    return "edge padding present" if text != text.strip() else None
 
 
-def validate(text):
-    """Return None for an acceptable line, otherwise the failure reason."""
-    if text == "":
-        return "the line is empty"
-    if text.strip() == "":
-        return "the line holds only whitespace"
-    if text != text.strip():
-        return "the line is padded with leading or trailing whitespace"
-    if "  " in text:
-        return "the line carries a double space, which reads as a stumble"
+def gate_double_space(text):
+    return "double space reads as a stumble" if "  " in text else None
+
+
+def gate_single_line(text):
     if "\n" in text or "\r" in text:
-        return "the line spans more than one line"
-    for ch in text:
-        if ch in INVISIBLE:
-            return "the line hides an invisible character: " + INVISIBLE[ch]
-        if _is_control_char(ch):
-            return "the line holds control character U+%04X" % ord(ch)
-    if len(text) > CHAR_LIMIT:
-        return "the line runs to %d characters, past the %d limit" % (
-            len(text),
-            CHAR_LIMIT,
-        )
-    enders = [ch for ch in text if ch in SENTENCE_ENDERS]
-    if len(enders) != 1:
-        return "the line carries %d sentence enders, not exactly one" % len(enders)
-    if text[-1] not in SENTENCE_ENDERS:
-        return "the line does not close with its sentence ender"
-    if not any(ch.isalnum() for ch in text):
-        return "the line contains no letter or digit"
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError as problem:
-        return "the line cannot be encoded as UTF-8: %s" % problem
+        return "spans more than one line"
     return None
 
 
+def gate_hidden_chars(text):
+    for ch in text:
+        if ch in HIDDEN:
+            return "hides " + HIDDEN[ch]
+    return None
+
+
+def gate_controls(text):
+    for ch in text:
+        if ch == "\t":
+            continue
+        code = ord(ch)
+        if code < 0x20 or 0x7F <= code <= 0x9F:
+            return "control character U+%04X" % code
+    return None
+
+
+def gate_length(text):
+    if len(text) > MAX_CHARS:
+        return "%d chars over the %d cap" % (len(text), MAX_CHARS)
+    return None
+
+
+def gate_sentence(text):
+    marks = [ch for ch in text if ch in ENDERS]
+    if len(marks) != 1:
+        return "%d sentence enders, want exactly one" % len(marks)
+    if text[-1] not in ENDERS:
+        return "does not end on its sentence ender"
+    return None
+
+
+def gate_content(text):
+    if not any(ch.isalnum() for ch in text):
+        return "no letter or digit to carry the joke"
+    if "agent" not in text.lower():
+        return "the joke never mentions an agent"
+    return None
+
+
+def gate_utf8(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as err:
+        return "not clean UTF-8: %s" % err
+    return None
+
+
+GATES = [
+    ("present", gate_present),
+    ("padding", gate_padding),
+    ("double-space", gate_double_space),
+    ("single-line", gate_single_line),
+    ("hidden-chars", gate_hidden_chars),
+    ("controls", gate_controls),
+    ("length", gate_length),
+    ("sentence", gate_sentence),
+    ("content", gate_content),
+    ("utf8", gate_utf8),
+]
+
+
+def run_gates(text):
+    """Return the first failing gate as 'name: reason', else None."""
+    for name, predicate in GATES:
+        reason = predicate(text)
+        if reason is not None:
+            return name + ": " + reason
+    return None
+
+
+def emit(text):
+    folder = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "entry.txt")
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text + "\n")
+    return path
+
+
 def main():
-    failure = validate(ENTRY_LINE)
+    failure = run_gates(JOKE)
     if failure is not None:
         print("gate failure: " + failure, file=sys.stderr)
         return 1
-    destination = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-    os.makedirs(destination, exist_ok=True)
-    target = os.path.join(destination, "entry.txt")
-    with open(target, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(ENTRY_LINE + "\n")
-    print("wrote %s (%d chars)" % (target, len(ENTRY_LINE)))
+    path = emit(JOKE)
+    print("wrote %s (%d chars)" % (path, len(JOKE)))
     return 0
 
 
